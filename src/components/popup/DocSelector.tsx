@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { getDocInfo, createDoc, extractDocId } from "@/utils/google-docs";
 import { fetchRecentDriveDocs } from "@/utils/google-drive";
-import type { RecentDoc } from "@/types";
+import type { RecentDoc, SyncStorage } from "@/types";
 
 interface DocSelectorProps {
   token: string;
@@ -18,12 +18,7 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
   const [connecting, setConnecting] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  useEffect(() => {
-    loadDocs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
-
-  const loadDocs = async () => {
+  const loadDocs = useCallback(async () => {
     try {
       const driveDocs = await fetchRecentDriveDocs(token);
       const stored = await getRecentDocs();
@@ -31,7 +26,7 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
       setDocs(merged);
 
       // Select saved target doc
-      chrome.storage.sync.get(["targetDocId"], (result) => {
+      chrome.storage.sync.get<SyncStorage>(["targetDocId"], (result) => {
         if (result.targetDocId) {
           setSelectedDocId(result.targetDocId);
         }
@@ -41,7 +36,11 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
       const stored = await getRecentDocs();
       setDocs(stored);
     }
-  };
+  }, [token]);
+
+  useEffect(() => {
+    void loadDocs();
+  }, [loadDocs]);
 
   const handleSelectChange = async (value: string) => {
     if (value === "__connect__") {
@@ -225,7 +224,7 @@ function saveTargetDoc(docId: string, title: string): Promise<void> {
 
 function addToRecentDocs(docId: string, title: string): Promise<void> {
   return new Promise((resolve) => {
-    chrome.storage.sync.get(["recentDocs"], (result) => {
+    chrome.storage.sync.get<SyncStorage>(["recentDocs"], (result) => {
       let docs: RecentDoc[] = result.recentDocs || [];
       docs = docs.filter((d) => d.docId !== docId);
       docs.unshift({ docId, title });
@@ -237,7 +236,7 @@ function addToRecentDocs(docId: string, title: string): Promise<void> {
 
 function getRecentDocs(): Promise<RecentDoc[]> {
   return new Promise((resolve) => {
-    chrome.storage.sync.get(["recentDocs"], (result) => {
+    chrome.storage.sync.get<SyncStorage>(["recentDocs"], (result) => {
       resolve(result.recentDocs || []);
     });
   });
