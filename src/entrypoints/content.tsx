@@ -48,11 +48,11 @@ export default defineContentScript({
         name: "save-to-gdocs",
         position: "overlay",
         anchor: "body",
-        onMount(container) {
+        onMount(container, shadow) {
           // Inject Tailwind styles into shadow DOM
           const style = document.createElement("style");
           style.textContent = cssText;
-          container.host.shadowRoot?.prepend(style);
+          shadow.prepend(style);
 
           container.style.position = "fixed";
           container.style.zIndex = "2147483647";
