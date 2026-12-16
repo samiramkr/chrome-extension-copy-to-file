@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import type { SyncStorage } from "@/types";
 
 interface Prefs {
   includeUrl: boolean;
@@ -16,7 +17,7 @@ export function Preferences() {
   });
 
   useEffect(() => {
-    chrome.storage.sync.get(
+    chrome.storage.sync.get<SyncStorage>(
       ["includeUrl", "includeTimestamp", "promptForTag", "showDiffColors"],
       (result) => {
         setPrefs({

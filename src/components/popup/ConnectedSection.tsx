@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { DocSelector } from "./DocSelector";
 import { Preferences } from "./Preferences";
 import { History } from "./History";
-import type { HistoryEntry } from "@/types";
+import type { HistoryEntry, LocalStorage } from "@/types";
 
 interface ConnectedSectionProps {
   token: string;
@@ -19,7 +19,7 @@ export function ConnectedSection({
   const [shortcut, setShortcut] = useState("⌘+Shift+S");
 
   const loadHistory = useCallback(() => {
-    chrome.storage.local.get(["saveHistory"], (result) => {
+    chrome.storage.local.get<LocalStorage>(["saveHistory"], (result) => {
       setHistory(result.saveHistory || []);
     });
   }, []);
