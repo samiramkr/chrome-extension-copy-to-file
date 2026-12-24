@@ -5,6 +5,8 @@ import type {
   Preferences,
   DiffSegment,
   HistoryEntry,
+  LocalStorage,
+  SyncStorage,
 } from "@/types";
 
 export default defineBackground(() => {
@@ -252,7 +254,7 @@ export default defineBackground(() => {
 
   function getPreferences(): Promise<Preferences> {
     return new Promise((resolve) => {
-      chrome.storage.sync.get(
+      chrome.storage.sync.get<SyncStorage>(
         ["includeUrl", "includeTimestamp", "showDiffColors"],
         (result) => {
           resolve({
@@ -267,7 +269,7 @@ export default defineBackground(() => {
 
   function getTargetDocId(): Promise<string | null> {
     return new Promise((resolve) => {
-      chrome.storage.sync.get(["targetDocId"], (result) => {
+      chrome.storage.sync.get<SyncStorage>(["targetDocId"], (result) => {
         resolve(result.targetDocId || null);
       });
     });
@@ -281,7 +283,7 @@ export default defineBackground(() => {
       timestamp: new Date().toISOString(),
     };
 
-    chrome.storage.local.get(["saveHistory"], (result) => {
+    chrome.storage.local.get<LocalStorage>(["saveHistory"], (result) => {
       const history: HistoryEntry[] = result.saveHistory || [];
       history.unshift(entry);
       if (history.length > 20) history.length = 20;

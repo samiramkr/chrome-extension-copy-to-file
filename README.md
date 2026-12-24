@@ -87,3 +87,6 @@ The popup displays up to 20 recent saves and offers **Clear** to remove that loc
 | `npm run dev` | Run the WXT development build for Chrome |
 | `npm run build` | Build the Chrome extension |
 | `npm run zip` | Package the Chrome build |
+| `npm test` | Run the Google Docs and Drive API tests |
+| `npm run lint` | Lint the project with ESLint |
+| `npm run typecheck` | Check TypeScript types without emitting files |

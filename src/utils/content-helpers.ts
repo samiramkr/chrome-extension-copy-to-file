@@ -1,4 +1,4 @@
-import type { SaveResponse, TranslateResponse } from "@/types";
+import type { SaveResponse, SyncStorage, TranslateResponse } from "@/types";
 
 // ─── Shared helpers for content script ───
 
@@ -30,7 +30,7 @@ export function sendTranslateMessage(
 
 export function saveUsedTag(tag: string): void {
   if (!tag) return;
-  chrome.storage.sync.get(["usedTags"], (result) => {
+  chrome.storage.sync.get<SyncStorage>(["usedTags"], (result) => {
     let tags: string[] = result.usedTags || [];
     tags = tags.filter((t) => t.toLowerCase() !== tag.toLowerCase());
     tags.unshift(tag);
@@ -41,7 +41,7 @@ export function saveUsedTag(tag: string): void {
 
 export function getUsedTags(): Promise<string[]> {
   return new Promise((resolve) => {
-    chrome.storage.sync.get(["usedTags"], (result) => {
+    chrome.storage.sync.get<SyncStorage>(["usedTags"], (result) => {
       resolve(result.usedTags || []);
     });
   });
@@ -49,7 +49,7 @@ export function getUsedTags(): Promise<string[]> {
 
 export function getPromptForTag(): Promise<boolean> {
   return new Promise((resolve) => {
-    chrome.storage.sync.get(["promptForTag"], (result) => {
+    chrome.storage.sync.get<SyncStorage>(["promptForTag"], (result) => {
       resolve(result.promptForTag !== false);
     });
   });
