@@ -38,15 +38,6 @@ export interface DocInfo {
   docId: string;
 }
 
-export interface DriveFile {
-  id: string;
-  name: string;
-}
-
-export interface DriveFilesResponse {
-  files: DriveFile[];
-}
-
 // ─── Diff Types ───
 
 export type DiffType = "same" | "added" | "removed";

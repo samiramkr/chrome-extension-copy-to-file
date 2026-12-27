@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
-import { getDocInfo, createDoc, extractDocId } from "@/utils/google-docs";
-import { fetchRecentDriveDocs } from "@/utils/google-drive";
-import type { RecentDoc, SyncStorage } from "@/types";
+import { createDoc, extractDocId } from "@/utils/google-docs";
+import { getEditableDriveDoc } from "@/utils/google-drive";
+import type { PickerStatus, RecentDoc, SyncStorage } from "@/types";
 
 interface DocSelectorProps {
   token: string;
@@ -17,29 +17,79 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
   const [newDocTitle, setNewDocTitle] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [pickerStatus, setPickerStatus] = useState<PickerStatus | null>(null);
 
   const loadDocs = useCallback(async () => {
-    try {
-      const driveDocs = await fetchRecentDriveDocs(token);
-      const stored = await getRecentDocs();
-      const merged = mergeDocs(driveDocs, stored);
-      setDocs(merged);
-
-      // Select saved target doc
-      chrome.storage.sync.get<SyncStorage>(["targetDocId"], (result) => {
-        if (result.targetDocId) {
-          setSelectedDocId(result.targetDocId);
-        }
+    const result = await chrome.storage.sync.get<SyncStorage>([
+      "targetDocId",
+      "targetDocTitle",
+      "recentDocs",
+    ]);
+    const stored = result.recentDocs || [];
+    if (result.targetDocId && !stored.some((doc) => doc.docId === result.targetDocId)) {
+      stored.unshift({
+        docId: result.targetDocId,
+        title: result.targetDocTitle || "Document",
       });
-    } catch (error) {
-      console.warn("Could not load recent docs:", error);
-      const stored = await getRecentDocs();
-      setDocs(stored);
     }
-  }, [token]);
+    setDocs(stored);
+    setSelectedDocId(result.targetDocId || "");
+  }, []);
 
   useEffect(() => {
-    void loadDocs();
+    let pickerStatusChanged = false;
+    void loadDocs().catch((error: unknown) => {
+      console.error("Could not load saved documents:", error);
+      setPickerStatus({ phase: "error", message: "Could not load saved documents." });
+    });
+
+    const onChanged = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      area: string
+    ) => {
+      if (area === "sync" && (changes.targetDocId || changes.recentDocs)) {
+        void loadDocs().catch((error: unknown) => {
+          console.error("Could not refresh saved documents:", error);
+        });
+      }
+      if (area === "session" && changes.pickerStatus) {
+        pickerStatusChanged = true;
+        const status = changes.pickerStatus.newValue as PickerStatus | undefined;
+        setPickerStatus(status || null);
+        setPicking(status?.phase === "running");
+      }
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    void (async () => {
+      try {
+        const { pickerStatus: status } = await chrome.storage.session.get<{
+          pickerStatus?: PickerStatus;
+        }>("pickerStatus");
+        const response: { success: boolean; running?: boolean } =
+          await chrome.runtime.sendMessage({ type: "GET_PICKER_STATUS" });
+        if (!response.success) {
+          throw new Error("Could not check Google Picker status.");
+        }
+        if (pickerStatusChanged) return;
+        if (status?.phase === "running" && !response.running) {
+          setPickerStatus({
+            phase: "error",
+            message: "Document selection was interrupted. Please try again.",
+          });
+        } else {
+          setPickerStatus(status || null);
+        }
+        setPicking(Boolean(response.running) && status?.phase === "running");
+      } catch (error) {
+        setPickerStatus({
+          phase: "error",
+          message: error instanceof Error ? error.message : "Could not check Google Picker status.",
+        });
+      }
+    })();
+
+    return () => chrome.storage.onChanged.removeListener(onChanged);
   }, [loadDocs]);
 
   const handleSelectChange = async (value: string) => {
@@ -54,16 +104,17 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
       return;
     }
 
-    setSelectedDocId(value);
-    setShowManualConnect(false);
-    setShowCreateDoc(false);
-
-    const doc = docs.find((d) => d.docId === value);
-    const title = doc?.title || "Document";
-
-    await saveTargetDoc(value, title);
-    await addToRecentDocs(value, title);
-    showMessage("success", `Now saving to "${title}"`);
+    try {
+      const doc = await getEditableDriveDoc(token, value);
+      await saveTargetDoc(doc.docId, doc.title);
+      setSelectedDocId(doc.docId);
+      setShowManualConnect(false);
+      setShowCreateDoc(false);
+      await loadDocs();
+      showMessage("success", `Now saving to "${doc.title}"`);
+    } catch (error) {
+      showMessage("error", error instanceof Error ? error.message : "Could not select document.");
+    }
   };
 
   const handleConnect = async () => {
@@ -75,9 +126,8 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
 
     setConnecting(true);
     try {
-      const info = await getDocInfo(token, id);
+      const info = await getEditableDriveDoc(token, id);
       await saveTargetDoc(info.docId, info.title);
-      await addToRecentDocs(info.docId, info.title);
       setSelectedDocId(info.docId);
       setShowManualConnect(false);
       setDocUrl("");
@@ -99,7 +149,6 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
     try {
       const info = await createDoc(token, title);
       await saveTargetDoc(info.docId, info.title);
-      await addToRecentDocs(info.docId, info.title);
       setSelectedDocId(info.docId);
       setShowCreateDoc(false);
       setNewDocTitle("");
@@ -112,6 +161,23 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
       );
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handlePicker = async () => {
+    setPicking(true);
+    try {
+      const response: { success: boolean; error?: string } =
+        await chrome.runtime.sendMessage({ type: "START_PICKER" });
+      if (!response.success) {
+        throw new Error(response.error || "Could not open Google Picker.");
+      }
+    } catch (error) {
+      setPicking(false);
+      setPickerStatus({
+        phase: "error",
+        message: error instanceof Error ? error.message : "Could not open Google Picker.",
+      });
     }
   };
 
@@ -130,6 +196,7 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
       <select
         value={selectedDocId}
         onChange={(e) => handleSelectChange(e.target.value)}
+        disabled={picking || connecting || creating}
         className="w-full py-2 px-3 text-sm border border-gray-300 rounded-lg bg-white text-gray-800 outline-none cursor-pointer transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
       >
         {docs.length === 0 && (
@@ -151,6 +218,22 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
         </option>
       </select>
 
+      <button
+        onClick={handlePicker}
+        disabled={picking || connecting || creating}
+        className="w-full mt-2 py-2.5 px-4 text-sm font-medium text-gray-800 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+      >
+        {picking ? "Opening Google Picker…" : "Choose from Google Drive…"}
+      </button>
+      {pickerStatus && (pickerStatus.phase !== "success" || pickerStatus.docId === selectedDocId) && (
+        <p role="status" className={`mt-2 text-xs ${pickerStatus.phase === "error" ? "text-red-600" : "text-gray-500"}`}>
+          {pickerStatus.message}
+        </p>
+      )}
+      <p className="mt-2 text-xs text-gray-500">
+        Switching documents does not revoke access to previously selected documents.
+      </p>
+
       {docLinkUrl && (
         <a
           href={docLinkUrl}
@@ -168,6 +251,10 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
           <label className="block text-xs font-medium text-gray-500 mb-1.5">
             Google Doc URL or ID:
           </label>
+          <p className="mb-1.5 text-xs text-gray-500">
+            Only documents already shared with this extension can be connected by URL.
+            To grant access to another document, choose it from Google Drive.
+          </p>
           <input
             type="text"
             value={docUrl}
@@ -213,46 +300,10 @@ export function DocSelector({ token, showMessage }: DocSelectorProps) {
 
 // ─── Storage Helpers ───
 
-function saveTargetDoc(docId: string, title: string): Promise<void> {
-  return new Promise((resolve) => {
-    chrome.storage.sync.set(
-      { targetDocId: docId, targetDocTitle: title },
-      resolve
-    );
-  });
-}
-
-function addToRecentDocs(docId: string, title: string): Promise<void> {
-  return new Promise((resolve) => {
-    chrome.storage.sync.get<SyncStorage>(["recentDocs"], (result) => {
-      let docs: RecentDoc[] = result.recentDocs || [];
-      docs = docs.filter((d) => d.docId !== docId);
-      docs.unshift({ docId, title });
-      if (docs.length > 5) docs.length = 5;
-      chrome.storage.sync.set({ recentDocs: docs }, resolve);
-    });
-  });
-}
-
-function getRecentDocs(): Promise<RecentDoc[]> {
-  return new Promise((resolve) => {
-    chrome.storage.sync.get<SyncStorage>(["recentDocs"], (result) => {
-      resolve(result.recentDocs || []);
-    });
-  });
-}
-
-function mergeDocs(
-  driveDocs: RecentDoc[],
-  storedDocs: RecentDoc[]
-): RecentDoc[] {
-  const seen = new Set<string>();
-  const result: RecentDoc[] = [];
-  for (const doc of [...driveDocs, ...storedDocs]) {
-    if (!seen.has(doc.docId)) {
-      seen.add(doc.docId);
-      result.push(doc);
-    }
+async function saveTargetDoc(docId: string, title: string): Promise<void> {
+  const response: { success: boolean; error?: string } =
+    await chrome.runtime.sendMessage({ type: "SET_TARGET_DOCUMENT", docId, title });
+  if (!response.success) {
+    throw new Error(response.error || "Could not save document destination.");
   }
-  return result.slice(0, 7);
 }

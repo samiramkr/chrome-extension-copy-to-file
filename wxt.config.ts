@@ -15,10 +15,10 @@ export default defineConfig({
     ],
     oauth2: {
       client_id:
+        process.env.GOOGLE_CHROME_CLIENT_ID ||
         "42938059327-if9ht49cdkj94lelpr2sandjrq5fj28h.apps.googleusercontent.com",
       scopes: [
-        "https://www.googleapis.com/auth/documents",
-        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file",
       ],
     },
     commands: {

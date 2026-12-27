@@ -1,4 +1,8 @@
 import { computeWordDiff } from "@/utils/diff";
+import { createTargetDocUpdater } from "@/utils/document-storage";
+import { getEditableDriveDoc } from "@/utils/google-drive";
+import { googleDocsError } from "@/utils/google-docs";
+import { openGooglePicker } from "@/utils/google-picker";
 import { translateText } from "@/utils/translate";
 import type {
   ExtensionMessage,
@@ -6,6 +10,7 @@ import type {
   DiffSegment,
   HistoryEntry,
   LocalStorage,
+  PickerStatus,
   SyncStorage,
 } from "@/types";
 
@@ -64,11 +69,51 @@ export default defineBackground(() => {
       chrome.identity.getAuthToken({ interactive: true }, (token) => {
         if (chrome.runtime.lastError) {
           reject(new Error(chrome.runtime.lastError.message));
+        } else if (token) {
+          resolve(token);
         } else {
-          resolve(token!);
+          reject(new Error("Google sign-in did not return an access token."));
         }
       });
     });
+  }
+
+  let pickerRunning = false;
+  let targetUpdatesRunning = 0;
+  const saveTargetDoc = createTargetDocUpdater();
+
+  async function setPickerStatus(status: PickerStatus): Promise<void> {
+    await chrome.storage.session.set({ pickerStatus: status });
+  }
+
+  async function selectPickerDocument(): Promise<void> {
+    try {
+      await setPickerStatus({
+        phase: "running",
+        message: "Choose a document in the Google window. Use the same account as this extension.",
+      });
+      const docId = await openGooglePicker(
+        import.meta.env.VITE_GOOGLE_PICKER_WEB_CLIENT_ID || ""
+      );
+      await setPickerStatus({
+        phase: "running",
+        message: "Checking access to the selected document...",
+      });
+      const token = await getAuthToken();
+      const doc = await getEditableDriveDoc(token, docId);
+      await saveTargetDoc(doc);
+      await setPickerStatus({
+        phase: "success",
+        message: `Now saving to "${doc.title}".`,
+        docId: doc.docId,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Could not select a document.";
+      await setPickerStatus({ phase: "error", message });
+    } finally {
+      pickerRunning = false;
+    }
   }
 
   // ─── Google Docs API: Append Text ───
@@ -216,8 +261,7 @@ export default defineBackground(() => {
     );
 
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error?.message || "Google Docs API error");
+      throw await googleDocsError(response, "update");
     }
   }
 
@@ -307,7 +351,58 @@ export default defineBackground(() => {
   // ─── Message Listener ───
 
   chrome.runtime.onMessage.addListener(
-    (request: ExtensionMessage, _sender, sendResponse) => {
+    (request: ExtensionMessage, sender, sendResponse) => {
+      if (
+        request.type === "START_PICKER" ||
+        request.type === "GET_PICKER_STATUS" ||
+        request.type === "SET_TARGET_DOCUMENT"
+      ) {
+        if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("popup.html")) {
+          sendResponse({ success: false, error: "Only the extension popup can select documents." });
+          return;
+        }
+        if (request.type === "SET_TARGET_DOCUMENT") {
+          if (!/^[a-zA-Z0-9_-]+$/.test(request.docId) || !request.title.trim()) {
+            sendResponse({ success: false, error: "Invalid document destination." });
+            return;
+          }
+          if (pickerRunning) {
+            sendResponse({ success: false, error: "Finish choosing a document before changing the destination." });
+            return;
+          }
+          targetUpdatesRunning++;
+          chrome.storage.session.remove("pickerStatus")
+            .then(() => saveTargetDoc({ docId: request.docId, title: request.title }))
+            .then(() => sendResponse({ success: true }))
+            .catch((error: unknown) => {
+              const message = error instanceof Error ? error.message : "Could not save document destination.";
+              sendResponse({ success: false, error: message });
+            })
+            .finally(() => {
+              targetUpdatesRunning--;
+            });
+          return true;
+        }
+        if (request.type === "GET_PICKER_STATUS") {
+          sendResponse({ success: true, running: pickerRunning });
+          return;
+        }
+        if (pickerRunning) {
+          sendResponse({ success: false, error: "Google Picker is already open." });
+          return;
+        }
+        if (targetUpdatesRunning > 0) {
+          sendResponse({ success: false, error: "Wait for the destination change to finish." });
+          return;
+        }
+        pickerRunning = true;
+        void selectPickerDocument().catch((error: unknown) => {
+          console.error("Could not save Google Picker status:", error);
+        });
+        sendResponse({ success: true });
+        return;
+      }
+
       if (request.type === "GET_AUTH_TOKEN") {
         getAuthToken()
           .then((token) => sendResponse({ success: true, token }))

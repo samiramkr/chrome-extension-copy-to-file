@@ -14,8 +14,7 @@ export async function getDocInfo(
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.error?.message || "Failed to fetch document info");
+    throw await googleDocsError(response, "fetch");
   }
 
   const doc = await response.json();
@@ -39,8 +38,7 @@ export async function createDoc(
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.error?.message || "Failed to create document");
+    throw await googleDocsError(response, "create");
   }
 
   const doc = await response.json();
@@ -79,4 +77,42 @@ export function extractDocId(input: string): string | null {
   if (/^[a-zA-Z0-9_-]+$/.test(trimmed)) return trimmed;
 
   return null;
+}
+
+export async function googleDocsError(
+  response: Response,
+  operation: "fetch" | "create" | "update"
+): Promise<Error> {
+  let apiMessage = "";
+  try {
+    const error = await response.json();
+    apiMessage = error.error?.message || "";
+  } catch {
+    // Keep the status-based message when the response has no JSON body.
+  }
+
+  if (response.status === 401) {
+    return new Error(
+      "Google authorization expired. Sign out and sign in again."
+    );
+  }
+  if (response.status === 403) {
+    return new Error(
+      "Access denied. The document must be selected or created by this extension, and you must have edit access."
+    );
+  }
+  if (response.status === 404) {
+    return new Error(
+      "Document not found or access was not granted to this document."
+    );
+  }
+
+  return new Error(
+    apiMessage ||
+      (operation === "create"
+        ? "Failed to create document"
+        : operation === "update"
+          ? "Google Docs API error"
+          : "Failed to fetch document info")
+  );
 }
