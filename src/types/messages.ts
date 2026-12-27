@@ -23,11 +23,34 @@ export interface ShowNotificationMessage {
   message: string;
 }
 
+export interface StartPickerMessage {
+  type: "START_PICKER";
+}
+
+export interface GetPickerStatusMessage {
+  type: "GET_PICKER_STATUS";
+}
+
+export interface SetTargetDocumentMessage {
+  type: "SET_TARGET_DOCUMENT";
+  docId: string;
+  title: string;
+}
+
 export type ExtensionMessage =
   | GetAuthTokenMessage
   | SaveTextMessage
   | TranslateTextMessage
-  | ShowNotificationMessage;
+  | ShowNotificationMessage
+  | StartPickerMessage
+  | GetPickerStatusMessage
+  | SetTargetDocumentMessage;
+
+export interface PickerStatus {
+  phase: "running" | "success" | "error";
+  message: string;
+  docId?: string;
+}
 
 // ─── Response Types ───
 
